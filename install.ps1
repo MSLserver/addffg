@@ -50,23 +50,47 @@ if (-not (Find-CommandPath 'git.exe')) {
     if ($LASTEXITCODE -ne 0) { throw 'Git 安装失败，请检查网络后重试。' }
 } else { Write-Host '[2/5] Git 已安装。' }
 
+function Test-Python312([string]$Launcher) {
+    if (-not $Launcher) { return $false }
+    # Windows PowerShell 5.1 may treat py.exe stderr text as a terminating
+    # NativeCommandError when ErrorActionPreference is Stop. Suppress stderr
+    # and temporarily relax the preference only for this version probe.
+    $PreviousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $null = & $Launcher -3.12 --version 2>$null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $PreviousPreference
+    }
+}
+
 Refresh-Path
 $PyLauncher = Find-CommandPath 'py.exe'
-$PythonOk = $false
-if ($PyLauncher) {
-    & $PyLauncher -3.12 --version *> $null
-    $PythonOk = ($LASTEXITCODE -eq 0)
-}
+$PythonOk = Test-Python312 $PyLauncher
 if (-not $PythonOk) {
-    Write-Host '[3/5] 正在安装 Python 3.12...'
+    Write-Host '[3/5] 未检测到 Python 3.12，正在通过 winget 安装...'
     & $Winget install --id Python.Python.3.12 --exact --silent --accept-package-agreements --accept-source-agreements
-    if ($LASTEXITCODE -ne 0) { throw 'Python 安装失败，请检查网络后重试。' }
+    if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 安装失败。请检查 winget 输出，或重启终端后重试。' }
 }
 Refresh-Path
 $PyLauncher = Find-CommandPath 'py.exe'
+if (-not $PyLauncher) {
+    $PossibleLaunchers = @(
+        (Join-Path $env:WINDIR 'py.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Python\Launcher\py.exe')
+    )
+    foreach ($Candidate in $PossibleLaunchers) {
+        if (Test-Path $Candidate) { $PyLauncher = $Candidate; break }
+    }
+}
 if (-not $PyLauncher) { throw 'Python 启动器不可用。请关闭终端重新打开，再运行安装命令。' }
-& $PyLauncher -3.12 --version
-if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 尚不可用，请重启终端后重试。' }
+if (-not (Test-Python312 $PyLauncher)) {
+    throw 'Python 3.12 安装后仍不可用。请重启 PowerShell，再重新运行安装命令。'
+}
+Write-Host '[3/5] Python 3.12 已就绪。'
 
 Write-Host '[4/5] 正在创建虚拟环境并安装依赖...'
 $VenvPython = Join-Path $RepoRoot '.venv\Scripts\python.exe'
